@@ -1,0 +1,63 @@
+name: Nix build
+
+on:
+  push:
+    branches: [ main ]
+    paths:
+      - "flake.nix"
+      - "flake.lock"
+      - ".github/workflows/nix-build.yml"
+  pull_request:
+    paths:
+      - "flake.nix"
+      - "flake.lock"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build MoltenGram Desktop (x86_64-linux)
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    env:
+      # Имя кеша на cachix.org. Можно переопределить переменной репозитория CACHIX_CACHE.
+      CACHIX_CACHE: ${{ vars.CACHIX_CACHE || 'moltengram-desktop' }}
+      CACHIX_AUTH_TOKEN: ${{ secrets.CACHIX_AUTH_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Nix
+        uses: cachix/install-nix-action@v31
+        with:
+          extra_nix_config: |
+            experimental-features = nix-command flakes
+            max-jobs = auto
+
+      - name: Configure Cachix (binary cache)
+        if: env.CACHIX_AUTH_TOKEN != ''
+        uses: cachix/cachix-action@v15
+        with:
+          name: ${{ env.CACHIX_CACHE }}
+          authToken: ${{ env.CACHIX_AUTH_TOKEN }}
+          skipPush: false
+
+      - name: Cache Nix store between runs
+        uses: nix-community/cache-nix-action@v6
+        with:
+          primary-key: nix-${{ runner.os }}-${{ hashFiles('flake.lock') }}
+          restore-prefixes-first-match: nix-${{ runner.os }}-
+
+      - name: Build
+        run: nix build .# --print-build-logs
+
+      - name: Package result
+        run: tar -czf moltengram-desktop-x86_64-linux.tar.gz -C result .
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: moltengram-desktop-x86_64-linux
+          path: moltengram-desktop-x86_64-linux.tar.gz
+          retention-days: 30
